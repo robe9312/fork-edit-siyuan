@@ -1,0 +1,32 @@
+{
+  "name": "BlackBook",
+  "tokens": {
+    "bg-workspace": "#0a0a0b",
+    "bg-page": "#0d0d0e",
+    "fg-primary": "#c8c8c8",
+    "fg-muted": "#6b6b6b",
+    "accent": "#7c3aed",
+    "accent-hover": "#6d28d9",
+    "accent-text": "#ffffff",
+    "border": "#1a1a1c",
+    "border-light": "#2a2a2c",
+    "hover": "#141416",
+    "selection-bg": "rgba(124, 58, 237, 0.3)",
+    "selection-fg": "#c8c8c8",
+    "scrollbar": "#2a2a2c",
+    "scrollbar-hover": "#3a3a3c",
+    "radius": "4",
+    "font-family": "'Inter', 'Segoe UI', system-ui, sans-serif",
+    "font-size": "16",
+    "font-mono": "'JetBrains Mono', 'Fira Code', monospace",
+    "line-height": "1.6",
+    "sidebar-width": "272",
+    "topbar-height": "40",
+    "page-max-width": "960",
+    "page-padding-v": "48",
+    "page-padding-h": "48",
+    "block-spacing": "8",
+    "transition-fast": "100",
+    "transition-normal": "150"
+  }
+}

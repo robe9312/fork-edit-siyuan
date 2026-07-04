@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RØHDINN — Prototipo: secciones, roles y permisos</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/ti-icons@0.3.0/css/ti-icons.min.css">
+<style>
+  :root {
+    --primary: #4f46e5;
+    --secondary: #64748b;
+    --bg: #f8fafc;
+    --surface: #ffffff;
+    --border: #e2e8f0;
+    --border-strong: #cbd5e1;
+    --text: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #94a3b8;
+    --text-accent: var(--primary);
+    --bg-accent: #eef2ff;
+    --radius: 6px;
+    --font: 'Inter', system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: var(--font); background: var(--bg); color: var(--text);
+    padding: 1.5rem; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+  }
+  button, input, select {
+    font-family: var(--font); font-size: 13px; border-radius: var(--radius);
+    border: 1px solid var(--border); background: var(--surface); padding: 5px 9px; color: var(--text);
+  }
+  button { cursor: pointer; background: var(--primary); color: white; border-color: var(--primary); }
+  button:hover { opacity: 0.85; }
+  button.secondary { background: transparent; color: var(--text-secondary); border-color: var(--border); }
+  button.danger { background: #dc2626; border-color: #dc2626; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 1rem; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .tab-btn { background: transparent; border: none; padding: 8px 16px; border-radius: var(--radius) var(--radius) 0 0; color: var(--text-secondary); font-weight: 500; }
+  .tab-btn.active { background: var(--surface); color: var(--primary); border-bottom: 2px solid var(--primary); }
+  .perm-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  .perm-table th, .perm-table td { padding: 6px 8px; border: 1px solid var(--border); text-align: left; }
+  .perm-table th { background: var(--surface); font-weight: 600; }
+  .perm-table select { width: 100%; min-width: 90px; }
+  .user-item, .role-item { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+  #loginContainer {
+    background: var(--surface); padding: 2rem; border-radius: var(--radius);
+    box-shadow: 0 4px 12px rgba(0,0,0,0.08); width: 100%; max-width: 360px;
+  }
+  #loginContainer h2 { margin-top: 0; text-align: center; }
+  #loginContainer form { display: flex; flex-direction: column; gap: 12px; }
+  #loginContainer button { padding: 8px; font-weight: 600; }
+  #app { width: 100%; max-width: 1200px; display: none; }
+  #loginError { color: #dc2626; font-size: 13px; display: none; text-align: center; }
+  #loginHint { font-size: 11px; color: var(--text-muted); text-align: center; margin-top: -4px; }
+  table { width: 100%; }
+</style>
+</head>
+<body>
+
+<div id="loginContainer">
+  <h2><i class="ti ti-lock" style="vertical-align:-3px;" aria-hidden="true"></i> Acceso</h2>
+  <form id="loginForm">
+    <input type="text" id="username" placeholder="Usuario" value="admin" required />
+    <input type="password" id="password" placeholder="Contraseña" value="admin" required />
+    <button type="submit">Iniciar sesión</button>
+    <div id="loginError">Usuario o contraseña incorrectos</div>
+  </form>
+  <p id="loginHint">demo: admin/admin · maria/1234 · carlos/1234 · director/1234</p>
+</div>
+
+<div id="app">
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; flex-wrap:wrap; gap:8px;">
+    <div style="display:flex; gap:8px; align-items:center;">
+      <span style="font-size:13px; color:var(--text-secondary);">usuario:</span>
+      <span id="userDisplay" style="font-weight:500;"></span>
+    </div>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <span id="roleBadge" style="font-size:12px; padding:4px 10px; border-radius:var(--radius); background:var(--bg-accent); color:var(--text-accent);"></span>
+      <button id="logoutBtn" class="secondary">Cerrar sesión</button>
+    </div>
+  </div>
+  <div style="display:grid; grid-template-columns: 200px minmax(0,1fr); gap:16px;">
+    <div id="sectionList" style="border-right:0.5px solid var(--border); padding-right:12px;"></div>
+    <div id="mainArea"></div>
+  </div>
+</div>
+
+<script>
+/* =====================================================================
+   ADVERTENCIA: este prototipo guarda todo en memoria JS (variable `state`).
+   No usa localStorage/sessionStorage (restricción de la plataforma de
+   artefactos). Al recargar la página, se pierde. En la implementación
+   real de RØHDINN (Qt/C++), esto lo resuelve PERSISTENCE_SPEC.md con
+   SQLite. Las contraseñas en texto plano son SOLO para esta demo — el
+   modelo de autenticación real está marcado como pendiente en
+   PERMISSIONS_SPEC.md §8.1.
+   ===================================================================== */
+
+const GRANT_LEVELS = ['sin acceso', 'lectura', 'escritura', 'estructura'];
+
+// Roles: 'creator' es especial (acceso total, incluida Configuración).
+// El resto son roles configurables por el creador — permiso por ROL,
+// no por usuario individual (más escalable: asignar una vez, aplica a
+// todos los usuarios de ese rol).
+let state = {
+  roles: ['secretaria', 'jefatura', 'docente', 'alumno', 'director'],
+  users: [
+    { username: 'admin',    password: 'admin', role: 'creator',    name: 'Admin (Creador)' },
+    { username: 'maria',    password: '1234',  role: 'secretaria', name: 'María' },
+    { username: 'juan',     password: '1234',  role: 'jefatura',   name: 'Juan' },
+    { username: 'carlos',   password: '1234',  role: 'docente',    name: 'Carlos' },
+    { username: 'emilio',   password: '1234',  role: 'alumno',     name: 'Emilio' },
+    { username: 'director', password: '1234',  role: 'director',   name: 'Director' }
+  ],
+  sections: {
+    "Ventas": {
+      tables: {
+        "Clientes": {
+          columns: [
+            {id:'c1', name:'Nombre', type:'texto'},
+            {id:'c2', name:'Compras', type:'numero'},
+            {id:'c3', name:'Precio unit.', type:'numero'},
+            {id:'c4', name:'Total', type:'formula', formula:'[Compras]*[Precio unit.]'}
+          ],
+          rows: [
+            {id:'r1', values:{c1:'Carlos Nsue', c2:'3', c3:'50'}},
+            {id:'r2', values:{c1:'Elena Obama', c2:'1', c3:'120'}}
+          ]
+        },
+        "Facturas": {
+          columns: [
+            {id:'c1', name:'N. Factura', type:'texto'},
+            {id:'c2', name:'Monto', type:'numero'}
+          ],
+          rows: [{id:'r1', values:{c1:'F-001', c2:'320'}}]
+        }
+      }
+    },
+    "Inventario": {
+      tables: {
+        "Almacen": {
+          columns: [
+            {id:'c1', name:'Producto', type:'texto'},
+            {id:'c2', name:'Cantidad', type:'numero'},
+            {id:'c3', name:'Estado', type:'formula', formula:'SI([Cantidad]<5,"Bajo stock","OK")'}
+          ],
+          rows: [
+            {id:'r1', values:{c1:'Tinta impresora', c2:'2'}},
+            {id:'r2', values:{c1:'Papel A4', c2:'40'}}
+          ]
+        }
+      }
+    },
+    "Configuración": { tables: {} } // reservada — solo 'creator' la ve (PERMISSIONS_SPEC §3.0.1)
+  },
+  // clave "Sección" (permiso por defecto) o "Sección.Tabla" (override).
+  // Herencia: si no hay entrada para la tabla, se usa la de la sección.
+  permissions: {
+    "Ventas": { secretaria:'lectura', jefatura:'lectura', docente:'sin acceso', alumno:'sin acceso', director:'lectura' },
+    "Ventas.Clientes": { secretaria:'escritura', jefatura:'lectura', docente:'lectura', alumno:'sin acceso', director:'escritura' },
+    "Ventas.Facturas": { secretaria:'escritura', jefatura:'escritura', docente:'sin acceso', alumno:'sin acceso', director:'escritura' },
+    "Inventario": { secretaria:'lectura', jefatura:'lectura', docente:'sin acceso', alumno:'sin acceso', director:'lectura' },
+    "Inventario.Almacen": { secretaria:'escritura', jefatura:'lectura', docente:'lectura', alumno:'sin acceso', director:'escritura' }
+  },
+  currentUser: null,
+  currentSection: 'Ventas',
+  currentTable: 'Clientes',
+  configTab: 'usuarios'
+};
+
+const TYPE_ICONS = {texto:"ti-text-caption", numero:"ti-123", fecha:"ti-calendar", booleano:"ti-toggle-left", selector:"ti-list", formula:"ti-math-function"};
+const TYPES = ["texto","numero","fecha","booleano","selector","formula"];
+function uid(p){ return p + Math.random().toString(36).slice(2,8); }
+
+// ---------- Permisos: por rol, con herencia Sección → Sección.Tabla ----------
+function getGrant(role, section, table) {
+  if (role === 'creator') return 'estructura';
+  const key = `${section}.${table}`;
+  if (state.permissions[key] && state.permissions[key][role]) return state.permissions[key][role];
+  if (state.permissions[section] && state.permissions[section][role]) return state.permissions[section][role];
+  return 'sin acceso';
+}
+function canRead(role, section, table)      { return getGrant(role, section, table) !== 'sin acceso'; }
+function canWrite(role, section, table)     { const g = getGrant(role, section, table); return g === 'escritura' || g === 'estructura'; }
+function canStructure(role, section, table) { return role === 'creator' || getGrant(role, section, table) === 'estructura'; }
+
+// ---------- Motor de fórmulas (idéntico al de FormulaEngine.cpp) ----------
+function evalFormula(expr, byName){
+  try {
+    const re = /\s*(==|!=|<=|>=|[()+\-*/%,<>]|"[^"]*"|\[[^\]]+\]|[A-Za-zÁÉÍÓÚÑáéíóúñ_][A-Za-z0-9ÁÉÍÓÚÑáéíóúñ_]*|-?\d+\.?\d*)\s*/y;
+    let tokens=[],m,pos=0;
+    while(pos<expr.length){re.lastIndex=pos;m=re.exec(expr);if(!m||m[0].trim()==='') {pos++;continue;} tokens.push(m[1]);pos=re.lastIndex;}
+    let idx=0; const peek=()=>tokens[idx]; const next=()=>tokens[idx++];
+    function pOr(){let l=pAnd();while(peek()==='O'){next();l=l||pAnd();}return l;}
+    function pAnd(){let l=pCmp();while(peek()==='Y'){next();l=l&&pCmp();}return l;}
+    function pCmp(){let l=pAdd();while(['==','!=','>','<','>=','<='].includes(peek())){const op=next();const r=pAdd();
+      if(op==='==')l=l==r;else if(op==='!=')l=l!=r;else if(op==='>')l=l>r;else if(op==='<')l=l<r;else if(op==='>=')l=l>=r;else l=l<=r;}return l;}
+    function pAdd(){let l=pMul();while(peek()==='+'||peek()==='-'){const op=next();const r=pMul();l=op==='+'?(typeof l==='string'||typeof r==='string'?String(l)+String(r):l+r):l-r;}return l;}
+    function pMul(){let l=pUn();while(peek()==='*'||peek()==='/'||peek()==='%'){const op=next();const r=pUn();l=op==='*'?l*r:op==='/'?l/r:l%r;}return l;}
+    function pUn(){if(peek()==='NO'){next();return !pUn();}if(peek()==='-'){next();return -pPrim();}return pPrim();}
+    function pPrim(){const t=next();
+      if(t==='('){const v=pOr();next();return v;}
+      if(t.startsWith('[')){const n=t.slice(1,-1);const v=byName[n];const num=parseFloat(v);return(v!==undefined&&v!==''&&!isNaN(num)&&/^-?\d+\.?\d*$/.test(String(v).trim()))?num:v;}
+      if(t.startsWith('"'))return t.slice(1,-1);
+      if(/^-?\d+\.?\d*$/.test(t))return parseFloat(t);
+      if(t==='SI'){next();const c=pOr();next();const s=pOr();next();const n=pOr();next();return c?s:n;}
+      return t;
+    }
+    return pOr();
+  } catch(e){ return '#ERROR'; }
+}
+function computeRow(t, row){
+  const byName = {};
+  t.columns.forEach(c=>{ if(c.type!=='formula') byName[c.name]=row.values[c.id]; });
+  t.columns.forEach(c=>{ if(c.type==='formula') byName[c.name]=evalFormula(c.formula||'', byName); });
+  return byName;
+}
+
+// ---------- Autenticación (demo, texto plano — ver advertencia arriba) ----------
+function authenticate(username, password) {
+  const u = state.users.find(u => u.username === username && u.password === password);
+  if (!u) return null;
+  const { password: _p, ...safe } = u;
+  return safe;
+}
+function login(username, password) {
+  const user = authenticate(username, password);
+  if (!user) return false;
+  state.currentUser = user;
+  showApp();
+  renderAll();
+  return true;
+}
+function logout() {
+  state.currentUser = null;
+  document.getElementById('app').style.display = 'none';
+  document.getElementById('loginContainer').style.display = 'block';
+  document.getElementById('loginError').style.display = 'none';
+}
+function showApp() {
+  document.getElementById('loginContainer').style.display = 'none';
+  document.getElementById('app').style.display = 'block';
+  document.getElementById('userDisplay').textContent = state.currentUser.name + ' (' + state.currentUser.role + ')';
+}
+
+// ---------- Render: badge, lista de secciones ----------
+function renderRoleBadge() {
+  const user = state.currentUser; if (!user) return;
+  const isCreator = user.role === 'creator';
+  let grant = 'sin acceso';
+  if (state.currentSection && state.currentTable && state.sections[state.currentSection]?.tables[state.currentTable]) {
+    grant = getGrant(user.role, state.currentSection, state.currentTable);
+  }
+  document.getElementById('roleBadge').innerHTML = isCreator
+    ? '<i class="ti ti-crown" style="vertical-align:-2px;" aria-hidden="true"></i> Creador — acceso total'
+    : `<i class="ti ti-shield" style="vertical-align:-2px;" aria-hidden="true"></i> ${user.role} (${grant})`;
+}
+
+function getVisibleSections(role) {
+  if (role === 'creator') return state.sections;
+  const visible = {};
+  Object.entries(state.sections).forEach(([secName, sec]) => {
+    if (secName === 'Configuración') return; // oculta salvo creator — PERMISSIONS_SPEC §3.0.1
+    const filtered = {};
+    Object.entries(sec.tables).forEach(([tName, t]) => { if (canRead(role, secName, tName)) filtered[tName] = t; });
+    if (Object.keys(filtered).length) visible[secName] = { tables: filtered };
+  });
+  return visible;
+}
+
+function renderSectionList() {
+  const el = document.getElementById('sectionList');
+  const role = state.currentUser?.role || 'creator';
+  const sections = getVisibleSections(role);
+  let html = '';
+  Object.keys(sections).forEach(secName => {
+    const active = secName === state.currentSection;
+    const isConfig = secName === 'Configuración';
+    html += `<div style="margin-bottom:10px;">
+      <div data-sec="${secName}" class="secItem" style="font-weight:500; font-size:13px; padding:4px 6px; border-radius:var(--radius); cursor:pointer; ${active ? 'background:var(--bg-accent); color:var(--text-accent);' : ''}">
+        <i class="ti ${isConfig ? 'ti-settings' : 'ti-folder'}" style="font-size:14px; vertical-align:-2px; margin-right:4px;" aria-hidden="true"></i>${secName}
+      </div>`;
+    if (secName === state.currentSection && !isConfig) {
+      const tableNames = Object.keys(sections[secName].tables);
+      if (!tableNames.length) html += `<div style="font-size:11px; padding:4px 6px 4px 20px; color:var(--text-muted);">sin tablas</div>`;
+      tableNames.forEach(tName => {
+        const activeT = tName === state.currentTable;
+        html += `<div data-sec="${secName}" data-tab="${tName}" class="tabItem" style="font-size:12px; padding:4px 6px 4px 20px; cursor:pointer; color:${activeT ? 'var(--text-accent)' : 'var(--text-secondary)'};">${tName}</div>`;
+      });
+    }
+    html += '</div>';
+  });
+  if (role === 'creator') {
+    html += `<div style="margin-top:12px; display:flex; flex-direction:column; gap:6px;">
+      <input id="newSecName" placeholder="nueva sección" style="height:30px; font-size:12px;" />
+      <button id="btnNewSec" style="font-size:12px;"><i class="ti ti-plus" style="font-size:12px; vertical-align:-1px;" aria-hidden="true"></i> sección</button>
+    </div>`;
+  }
+  el.innerHTML = html;
+
+  el.querySelectorAll('.secItem').forEach(d => d.addEventListener('click', e => {
+    const secName = e.currentTarget.dataset.sec;
+    state.currentSection = secName;
+    if (secName !== 'Configuración') {
+      const tabs = Object.keys(sections[secName].tables);
+      state.currentTable = tabs[0] || '';
+    }
+    renderAll();
+  }));
+  el.querySelectorAll('.tabItem').forEach(d => d.addEventListener('click', e => {
+    state.currentSection = e.currentTarget.dataset.sec;
+    state.currentTable = e.currentTarget.dataset.tab;
+    renderAll();
+  }));
+  if (role === 'creator') {
+    document.getElementById('btnNewSec').addEventListener('click', () => {
+      const inp = document.getElementById('newSecName');
+      const name = inp.value.trim();
+      if (!name || state.sections[name]) return;
+      state.sections[name] = { tables: {} };
+      state.currentSection = name; state.currentTable = ''; inp.value = '';
+      renderAll();
+    });
+  }
+}
+
+// ---------- Render principal: Configuración o tabla normal ----------
+function renderMain() {
+  const area = document.getElementById('mainArea');
+  const role = state.currentUser?.role || 'creator';
+
+  if (state.currentSection === 'Configuración') {
+    if (role !== 'creator') { area.innerHTML = '<p style="color:var(--text-muted);">Sin acceso.</p>'; return; }
+    area.innerHTML = renderConfigTabs();
+    wireConfigTabs();
+    return;
+  }
+
+  const sections = getVisibleSections(role);
+  const sec = sections[state.currentSection];
+  if (!sec) { area.innerHTML = '<p style="color:var(--text-muted); font-size:14px;">No tienes acceso a ninguna tabla todavía.</p>'; return; }
+
+  const tableNames = Object.keys(sec.tables);
+  if (!sec.tables[state.currentTable] && tableNames.length) state.currentTable = tableNames[0];
+
+  let html = '';
+  if (role === 'creator') {
+    html += `<div style="display:flex; align-items:center; gap:10px; margin-bottom:10px; padding:8px 10px; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); font-size:13px; flex-wrap:wrap;">
+      <span>Sección: <strong>${state.currentSection}</strong></span>
+      <div style="margin-left:auto; display:flex; gap:6px;">
+        <input id="newTableName" placeholder="nombre de la tabla" style="height:30px; font-size:12px; width:140px;" />
+        <button id="btnNewTable"><i class="ti ti-plus" style="font-size:13px; vertical-align:-2px;" aria-hidden="true"></i> tabla</button>
+      </div>
+    </div>`;
+  }
+
+  if (!tableNames.length) {
+    html += role === 'creator'
+      ? `<p style="color:var(--text-muted); font-size:14px;">Esta sección no tiene tablas todavía.</p>`
+      : `<p style="color:var(--text-muted); font-size:14px;">No tienes acceso a ninguna tabla de esta sección.</p>`;
+    area.innerHTML = html;
+    if (role === 'creator') wireNewTableBtn(sec);
+    return;
+  }
+
+  const t = sec.tables[state.currentTable];
+  const write = canWrite(role, state.currentSection, state.currentTable);
+  const structure = canStructure(role, state.currentSection, state.currentTable);
+  const grant = getGrant(role, state.currentSection, state.currentTable);
+
+  if (role !== 'creator') {
+    html += grant === 'lectura'
+      ? `<div style="margin-bottom:10px; font-size:12px; color:var(--text-muted);"><i class="ti ti-eye" style="vertical-align:-2px; margin-right:4px;" aria-hidden="true"></i>Solo lectura.</div>`
+      : `<div style="margin-bottom:10px; font-size:12px; color:var(--text-muted);"><i class="ti ti-pencil" style="vertical-align:-2px; margin-right:4px;" aria-hidden="true"></i>Puedes introducir datos. Fórmulas y estructura las gestiona el admin.</div>`;
+  }
+
+  html += '<div style="overflow-x:auto;"><table style="border-collapse:collapse; font-size:14px;"><thead><tr>';
+  t.columns.forEach(col => {
+    const isF = col.type === 'formula';
+    html += `<th style="text-align:left; padding:8px 10px; border-bottom:1px solid var(--border-strong); white-space:nowrap;">
+      <div style="display:flex; align-items:center; gap:6px;">
+        <i class="ti ${TYPE_ICONS[col.type]}" style="font-size:14px; color:${isF ? 'var(--text-accent)' : 'var(--text-muted)'};" aria-hidden="true"></i>
+        ${structure ? `<input data-col="${col.id}" class="colNameInput" value="${col.name}" style="border:none; background:transparent; font-weight:500; padding:2px 4px; width:95px;" />` : `<span style="font-weight:500;">${col.name}</span>`}
+        ${structure ? `<button data-delcol="${col.id}" style="border:none; padding:2px;"><i class="ti ti-x" style="font-size:13px; color:var(--text-muted);" aria-hidden="true"></i></button>` : ''}
+      </div>
+      ${isF && structure ? `<input data-formulacol="${col.id}" value="${(col.formula||'').replace(/"/g,'&quot;')}" style="margin-top:4px; font-size:11px; font-family:monospace; width:150px; height:24px; color:var(--text-accent);" />` : ''}
+    </th>`;
+  });
+  if (structure) html += `<th style="padding:8px 10px; border-bottom:1px solid var(--border-strong);"><button id="btnAddCol" style="font-size:12px;"><i class="ti ti-plus" style="font-size:12px; vertical-align:-1px;" aria-hidden="true"></i> col</button></th>`;
+  html += '</tr></thead><tbody>';
+
+  t.rows.forEach(row => {
+    const computed = computeRow(t, row);
+    html += '<tr>';
+    t.columns.forEach(col => {
+      if (col.type === 'formula') {
+        html += `<td style="padding:6px 10px; border-bottom:1px solid var(--border); color:var(--text-accent); font-family:monospace; font-size:13px;">${computed[col.name] ?? ''}</td>`;
+        return;
+      }
+      const val = row.values[col.id] ?? '';
+      if (col.type === 'booleano') {
+        html += `<td style="padding:6px 10px; border-bottom:1px solid var(--border);"><input type="checkbox" ${write?'':'disabled'} data-row="${row.id}" data-col="${col.id}" class="cellCheckbox" ${val==='true'?'checked':''} /></td>`;
+      } else {
+        const inputType = col.type === 'numero' ? 'number' : (col.type === 'fecha' ? 'date' : 'text');
+        html += `<td style="padding:6px 10px; border-bottom:1px solid var(--border);"><input type="${inputType}" ${write?'':'disabled'} data-row="${row.id}" data-col="${col.id}" class="cellInput" value="${val}" style="border:none; background:transparent; padding:2px 4px; width:100%; ${write?'':'color:var(--text-muted);'}" /></td>`;
+      }
+    });
+    if (structure) html += `<td style="padding:6px 10px; border-bottom:1px solid var(--border);"><button data-delrow="${row.id}" style="border:none; padding:2px;"><i class="ti ti-trash" style="font-size:13px; color:var(--text-muted);" aria-hidden="true"></i></button></td>`;
+    html += '</tr>';
+  });
+  html += '</tbody></table></div>';
+  if (write) html += `<div style="margin-top:10px;"><button id="btnAddRow"><i class="ti ti-plus" style="font-size:13px; vertical-align:-2px;" aria-hidden="true"></i> fila</button></div>`;
+
+  area.innerHTML = html;
+  if (role === 'creator') wireNewTableBtn(sec);
+
+  area.querySelectorAll('.colNameInput').forEach(inp => inp.addEventListener('change', e => { const c=t.columns.find(c=>c.id===e.target.dataset.col); if(c)c.name=e.target.value; renderMain(); }));
+  area.querySelectorAll('[data-formulacol]').forEach(inp => inp.addEventListener('change', e => { const c=t.columns.find(c=>c.id===e.target.dataset.formulacol); if(c)c.formula=e.target.value; renderMain(); }));
+  area.querySelectorAll('[data-delcol]').forEach(btn => btn.addEventListener('click', e => { const id=e.currentTarget.dataset.delcol; t.columns=t.columns.filter(c=>c.id!==id); t.rows.forEach(r=>delete r.values[id]); renderMain(); }));
+  area.querySelectorAll('[data-delrow]').forEach(btn => btn.addEventListener('click', e => { const id=e.currentTarget.dataset.delrow; t.rows=t.rows.filter(r=>r.id!==id); renderMain(); }));
+  area.querySelectorAll('.cellInput').forEach(inp => inp.addEventListener('change', e => { const r=t.rows.find(r=>r.id===e.target.dataset.row); if(r)r.values[e.target.dataset.col]=e.target.value; renderMain(); }));
+  area.querySelectorAll('.cellCheckbox').forEach(inp => inp.addEventListener('change', e => { const r=t.rows.find(r=>r.id===e.target.dataset.row); if(r)r.values[e.target.dataset.col]=e.target.checked?'true':'false'; renderMain(); }));
+
+  const addColBtn = document.getElementById('btnAddCol');
+  if (addColBtn) addColBtn.addEventListener('click', () => {
+    const existing = document.getElementById('typePicker'); if (existing) { existing.remove(); return; }
+    const picker = document.createElement('div');
+    picker.id = 'typePicker';
+    picker.style.cssText = 'margin-top:8px; padding:0.6rem; background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); display:flex; gap:6px; flex-wrap:wrap;';
+    picker.innerHTML = TYPES.map(ty => `<button data-ty="${ty}" style="font-size:12px;"><i class="ti ${TYPE_ICONS[ty]}" style="font-size:12px; vertical-align:-1px; margin-right:3px;" aria-hidden="true"></i>${ty}</button>`).join('');
+    area.appendChild(picker);
+    picker.querySelectorAll('[data-ty]').forEach(b => b.addEventListener('click', e => {
+      const ty = e.currentTarget.dataset.ty;
+      const newCol = {id: uid('c'), name: 'Columna ' + (t.columns.length+1), type: ty};
+      if (ty === 'formula') newCol.formula = '';
+      t.columns.push(newCol);
+      if (ty !== 'formula') t.rows.forEach(r => r.values[newCol.id] = '');
+      renderMain();
+    }));
+  });
+  const addRowBtn = document.getElementById('btnAddRow');
+  if (addRowBtn) addRowBtn.addEventListener('click', () => {
+    const newRow = {id: uid('r'), values:{}};
+    t.columns.forEach(c => { if (c.type !== 'formula') newRow.values[c.id] = ''; });
+    t.rows.push(newRow);
+    renderMain();
+  });
+}
+
+function wireNewTableBtn(sec) {
+  const btn = document.getElementById('btnNewTable'); if (!btn) return;
+  btn.addEventListener('click', () => {
+    const inp = document.getElementById('newTableName');
+    const name = inp.value.trim() || ('Tabla ' + (Object.keys(sec.tables).length + 1));
+    if (sec.tables[name]) return;
+    sec.tables[name] = { columns:[{id:uid('c'), name:'Columna 1', type:'texto'}], rows:[] };
+    state.currentTable = name;
+    renderAll();
+  });
+}
+
+// ---------- Configuración: Usuarios / Roles / Permisos ----------
+function renderConfigTabs() {
+  const tabs = [
+    {id:'usuarios', label:'Usuarios', icon:'ti-users'},
+    {id:'roles', label:'Roles', icon:'ti-tags'},
+    {id:'permisos', label:'Permisos', icon:'ti-shield-lock'}
+  ];
+  let html = '<div class="tabs">' + tabs.map(t =>
+    `<button class="tab-btn ${state.configTab===t.id?'active':''}" data-configtab="${t.id}"><i class="ti ${t.icon}" style="vertical-align:-2px; margin-right:4px;" aria-hidden="true"></i>${t.label}</button>`
+  ).join('') + '</div>';
+
+  if (state.configTab === 'usuarios') html += renderUsersTab();
+  else if (state.configTab === 'roles') html += renderRolesTab();
+  else html += renderPermissionsTab();
+  return html;
+}
+
+function renderUsersTab() {
+  let html = '<h4>Usuarios</h4><div>';
+  state.users.forEach(u => {
+    html += `<div class="user-item">
+      <span style="width:140px;">${u.name}</span>
+      <span style="width:100px; color:var(--text-muted); font-size:12px;">@${u.username}</span>
+      <select class="user-role-select" data-userid="${u.username}" ${u.role==='creator'?'disabled':''}>
+        ${state.roles.map(r => `<option value="${r}" ${r===u.role?'selected':''}>${r}</option>`).join('')}
+        ${u.role==='creator' ? `<option value="creator" selected>creator</option>` : ''}
+      </select>
+      ${u.username!=='admin' ? `<button class="danger delete-user" data-username="${u.username}" style="font-size:11px;">eliminar</button>` : ''}
+    </div>`;
+  });
+  html += `</div><div style="display:flex; gap:6px; margin-top:10px; flex-wrap:wrap;">
+    <input id="newUserName" placeholder="Nombre" style="width:120px;" />
+    <input id="newUserLogin" placeholder="usuario" style="width:100px;" />
+    <input id="newUserPass" placeholder="contraseña" style="width:100px;" />
+    <select id="newUserRole">${state.roles.map(r => `<option value="${r}">${r}</option>`).join('')}</select>
+    <button id="addUserBtn">Añadir usuario</button>
+  </div>`;
+  return html;
+}
+
+function renderRolesTab() {
+  let html = '<h4>Roles</h4><div>';
+  state.roles.forEach(r => {
+    const inUse = state.users.some(u => u.role === r);
+    html += `<div class="role-item"><span style="width:140px;">${r}</span>
+      <button class="danger delete-role" data-role="${r}" style="font-size:11px;" ${inUse?'disabled title="tiene usuarios asignados"':''}>eliminar</button>
+    </div>`;
+  });
+  html += `</div><div style="display:flex; gap:6px; margin-top:10px;">
+    <input id="newRoleName" placeholder="Nuevo rol" style="width:140px;" />
+    <button id="addRoleBtn">Añadir rol</button>
+  </div>`;
+  return html;
+}
+
+function renderPermissionsTab() {
+  let rows = '';
+  Object.entries(state.sections).forEach(([secName, sec]) => {
+    if (secName === 'Configuración') return;
+    rows += `<tr style="background:var(--bg-accent); font-weight:500;">
+      <td><i class="ti ti-folder" aria-hidden="true"></i> ${secName}</td>
+      ${state.roles.map(role => {
+        const current = state.permissions[secName]?.[role] || 'sin acceso';
+        return `<td><select data-scope="section" data-section="${secName}" data-role="${role}" class="perm-select">${GRANT_LEVELS.map(l => `<option value="${l}" ${l===current?'selected':''}>${l}</option>`).join('')}</select></td>`;
+      }).join('')}
+    </tr>`;
+    Object.keys(sec.tables).forEach(tName => {
+      const key = `${secName}.${tName}`;
+      rows += `<tr><td style="padding-left:24px;">└─ ${tName}</td>
+        ${state.roles.map(role => {
+          const current = state.permissions[key]?.[role] || '';
+          const inherited = state.permissions[secName]?.[role] || 'sin acceso';
+          return `<td><select data-scope="table" data-section="${secName}" data-table="${tName}" data-role="${role}" class="perm-select">
+            <option value="" ${!current?'selected':''}>(hereda: ${inherited})</option>
+            ${GRANT_LEVELS.map(l => `<option value="${l}" ${l===current?'selected':''}>${l}</option>`).join('')}
+          </select></td>`;
+        }).join('')}
+      </tr>`;
+    });
+  });
+  return `<h4>Permisos por sección y tabla</h4>
+    <p style="font-size:12px; color:var(--text-muted);">Si una tabla no tiene override, hereda el permiso de su sección.</p>
+    <div style="overflow-x:auto;"><table class="perm-table"><thead><tr><th>Sección / Tabla</th>${state.roles.map(r=>`<th>${r}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function wireConfigTabs() {
+  document.querySelectorAll('[data-configtab]').forEach(btn => btn.addEventListener('click', e => {
+    state.configTab = e.currentTarget.dataset.configtab; renderMain();
+  }));
+
+  document.querySelectorAll('.user-role-select').forEach(sel => sel.addEventListener('change', e => {
+    const u = state.users.find(u => u.username === e.target.dataset.userid);
+    if (u) { u.role = e.target.value; renderMain(); }
+  }));
+  document.querySelectorAll('.delete-user').forEach(btn => btn.addEventListener('click', e => {
+    state.users = state.users.filter(u => u.username !== e.target.dataset.username);
+    renderMain();
+  }));
+  const addUserBtn = document.getElementById('addUserBtn');
+  if (addUserBtn) addUserBtn.addEventListener('click', () => {
+    const name = document.getElementById('newUserName').value.trim();
+    const login_ = document.getElementById('newUserLogin').value.trim();
+    const pass = document.getElementById('newUserPass').value.trim();
+    const role = document.getElementById('newUserRole').value;
+    if (!name || !login_ || !pass) return;
+    if (state.users.some(u => u.username === login_)) return;
+    state.users.push({ username: login_, password: pass, role, name });
+    renderMain();
+  });
+
+  document.querySelectorAll('.delete-role').forEach(btn => btn.addEventListener('click', e => {
+    const role = e.target.dataset.role;
+    state.roles = state.roles.filter(r => r !== role);
+    Object.values(state.permissions).forEach(p => delete p[role]);
+    renderMain();
+  }));
+  const addRoleBtn = document.getElementById('addRoleBtn');
+  if (addRoleBtn) addRoleBtn.addEventListener('click', () => {
+    const name = document.getElementById('newRoleName').value.trim();
+    if (!name || state.roles.includes(name)) return;
+    state.roles.push(name);
+    renderMain();
+  });
+
+  document.querySelectorAll('.perm-select').forEach(sel => sel.addEventListener('change', e => {
+    const { scope, role, section, table } = e.target.dataset;
+    const level = e.target.value;
+    const key = scope === 'section' ? section : `${section}.${table}`;
+    if (!level && scope === 'table') { if (state.permissions[key]) delete state.permissions[key][role]; renderMain(); return; }
+    if (!state.permissions[key]) state.permissions[key] = {};
+    state.permissions[key][role] = level;
+    renderMain();
+  }));
+}
+
+function renderAll() { renderRoleBadge(); renderSectionList(); renderMain(); }
+
+document.getElementById('loginForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const ok = login(document.getElementById('username').value.trim(), document.getElementById('password').value.trim());
+  document.getElementById('loginError').style.display = ok ? 'none' : 'block';
+});
+document.getElementById('logoutBtn').addEventListener('click', logout);
+</script>
+</body>
+</html>

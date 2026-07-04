@@ -1,0 +1,32 @@
+{
+  "name": "Dark",
+  "tokens": {
+    "bg-workspace": "#1e1e1e",
+    "bg-page": "#252526",
+    "fg-primary": "#cccccc",
+    "fg-muted": "#6e6e6e",
+    "accent": "#0e7c7b",
+    "accent-hover": "#0a6a69",
+    "accent-text": "#ffffff",
+    "border": "#333333",
+    "border-light": "#3e3e3e",
+    "hover": "#2d2d2d",
+    "selection-bg": "rgba(14, 124, 123, 0.3)",
+    "selection-fg": "#cccccc",
+    "scrollbar": "#3e3e3e",
+    "scrollbar-hover": "#4e4e4e",
+    "radius": "4",
+    "font-family": "'Inter', 'Segoe UI', system-ui, sans-serif",
+    "font-size": "16",
+    "font-mono": "'JetBrains Mono', 'Fira Code', monospace",
+    "line-height": "1.6",
+    "sidebar-width": "272",
+    "topbar-height": "40",
+    "page-max-width": "960",
+    "page-padding-v": "48",
+    "page-padding-h": "48",
+    "block-spacing": "8",
+    "transition-fast": "100",
+    "transition-normal": "150"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "Dracula",
+  "tokens": {
+    "bg-workspace": "#1e1f29",
+    "bg-page": "#282a36",
+    "fg-primary": "#f8f8f2",
+    "fg-muted": "#6272a4",
+    "accent": "#bd93f9",
+    "accent-hover": "#a679f2",
+    "accent-text": "#ffffff",
+    "border": "#44475a",
+    "border-light": "#52546a",
+    "hover": "#2f3141",
+    "selection-bg": "rgba(189, 147, 249, 0.3)",
+    "selection-fg": "#f8f8f2",
+    "scrollbar": "#44475a",
+    "scrollbar-hover": "#52546a",
+    "radius": "4",
+    "font-family": "'Inter', 'Segoe UI', system-ui, sans-serif",
+    "font-size": "16",
+    "font-mono": "'JetBrains Mono', 'Fira Code', monospace",
+    "line-height": "1.6",
+    "sidebar-width": "272",
+    "topbar-height": "40",
+    "page-max-width": "960",
+    "page-padding-v": "48",
+    "page-padding-h": "48",
+    "block-spacing": "8",
+    "transition-fast": "100",
+    "transition-normal": "150"
+  }
+}

@@ -1,0 +1,299 @@
+<div style="padding: 1rem 0;">
+  <div style="display:flex; gap:8px; margin-bottom:1rem; flex-wrap:wrap;" id="tabTabs"></div>
+
+  <div style="display:flex; gap:8px; margin-bottom:1rem;">
+    <input id="newTableName" placeholder="nombre de la tabla nueva" style="flex:1;" />
+    <button id="btnNewTable"><i class="ti ti-plus" style="font-size:16px; vertical-align:-2px; margin-right:4px;" aria-hidden="true"></i>Nueva tabla</button>
+  </div>
+
+  <div id="tableArea"></div>
+
+  <p style="font-size:12px; color:var(--text-muted); margin-top:1rem;">
+    fórmulas: usa [NombreColumna] para referenciar otra columna. Funciones: SI(cond,si,no), CONCAT, MAYUSCULAS, MINUSCULAS, LONGITUD, AHORA, HOY. Operadores: + - * / % == != &gt; &lt; &gt;= &lt;= Y O NO
+  </p>
+</div>
+
+<script>
+let state = {
+  tables: {
+    "Alumnos": {
+      columns: [
+        {id:"c1", name:"Nombre", type:"texto"},
+        {id:"c2", name:"Nota1", type:"numero"},
+        {id:"c3", name:"Nota2", type:"numero"},
+        {id:"c4", name:"Promedio", type:"formula", formula:"([Nota1]+[Nota2])/2"},
+        {id:"c5", name:"Estado", type:"formula", formula:'SI([Promedio]>=5,"Aprobado","Reprobado")'}
+      ],
+      rows: [
+        {id:"r1", values:{c1:"Ana Pérez", c2:"7", c3:"8"}},
+        {id:"r2", values:{c1:"Luis Gómez", c2:"3", c3:"4"}}
+      ]
+    }
+  },
+  currentTable: "Alumnos"
+};
+
+const TYPE_ICONS = {texto:"ti-text-caption", numero:"ti-123", fecha:"ti-calendar", booleano:"ti-toggle-left", selector:"ti-list", formula:"ti-math-function"};
+const TYPES = ["texto","numero","fecha","booleano","selector","formula"];
+
+function uid(prefix){ return prefix + Math.random().toString(36).slice(2,9); }
+
+// ---------- Motor de fórmulas (mini-evaluador tipo Excel) ----------
+function tokenize(expr){
+  const re = /\s*(=>|<=|>=|==|!=|[()+\-*/%,<>]|"[^"]*"|\[[^\]]+\]|[A-Za-zÁÉÍÓÚÑáéíóúñ_][A-Za-z0-9ÁÉÍÓÚÑáéíóúñ_]*|-?\d+\.?\d*)\s*/y;
+  let tokens = [], m, pos = 0;
+  while (pos < expr.length) {
+    re.lastIndex = pos;
+    m = re.exec(expr);
+    if (!m || m[0].trim() === '') { pos++; continue; }
+    tokens.push(m[1]);
+    pos = re.lastIndex;
+  }
+  return tokens;
+}
+
+function evalFormula(expr, rowValuesByName){
+  try {
+    const tokens = tokenize(expr);
+    let idx = 0;
+    const peek = () => tokens[idx];
+    const next = () => tokens[idx++];
+
+    function parseOr(){
+      let left = parseAnd();
+      while (peek() === 'O') { next(); left = left || parseAnd(); }
+      return left;
+    }
+    function parseAnd(){
+      let left = parseCmp();
+      while (peek() === 'Y') { next(); left = left && parseCmp(); }
+      return left;
+    }
+    function parseCmp(){
+      let left = parseAdd();
+      while (['==','!=','>','<','>=','<='].includes(peek())) {
+        const op = next(); const right = parseAdd();
+        if (op==='==') left = left==right; else if (op==='!=') left = left!=right;
+        else if (op==='>') left = left>right; else if (op==='<') left = left<right;
+        else if (op==='>=') left = left>=right; else if (op==='<=') left = left<=right;
+      }
+      return left;
+    }
+    function parseAdd(){
+      let left = parseMul();
+      while (peek()==='+' || peek()==='-') {
+        const op = next(); const right = parseMul();
+        left = op==='+' ? (typeof left==='string'||typeof right==='string' ? String(left)+String(right) : left+right) : left-right;
+      }
+      return left;
+    }
+    function parseMul(){
+      let left = parseUnary();
+      while (peek()==='*' || peek()==='/' || peek()==='%') {
+        const op = next(); const right = parseUnary();
+        left = op==='*' ? left*right : op==='/' ? left/right : left%right;
+      }
+      return left;
+    }
+    function parseUnary(){
+      if (peek()==='NO') { next(); return !parseUnary(); }
+      if (peek()==='-') { next(); return -parsePrimary(); }
+      return parsePrimary();
+    }
+    function parsePrimary(){
+      const t = next();
+      if (t === '(') { const v = parseOr(); next(); return v; }
+      if (t.startsWith('[')) {
+        const name = t.slice(1,-1);
+        const v = rowValuesByName[name];
+        const n = parseFloat(v);
+        return (v !== undefined && v !== '' && !isNaN(n) && /^-?\d+\.?\d*$/.test(String(v).trim())) ? n : v;
+      }
+      if (t.startsWith('"')) return t.slice(1,-1);
+      if (/^-?\d+\.?\d*$/.test(t)) return parseFloat(t);
+      if (t === 'SI') { next(); const c=parseOr(); next(); const s=parseOr(); next(); const n=parseOr(); next(); return c ? s : n; }
+      if (t === 'CONCAT') { next(); let parts=[parseOr()]; while(peek()===','){next(); parts.push(parseOr());} next(); return parts.join(''); }
+      if (t === 'MAYUSCULAS') { next(); const v=parseOr(); next(); return String(v).toUpperCase(); }
+      if (t === 'MINUSCULAS') { next(); const v=parseOr(); next(); return String(v).toLowerCase(); }
+      if (t === 'LONGITUD') { next(); const v=parseOr(); next(); return String(v).length; }
+      if (t === 'AHORA' || t === 'HOY') { if(peek()==='(') {next(); next();} return new Date().toLocaleDateString(); }
+      return t;
+    }
+    return parseOr();
+  } catch (e) {
+    return '#ERROR';
+  }
+}
+
+function computeRow(t, row){
+  const byName = {};
+  t.columns.forEach(c => { if (c.type !== 'formula') byName[c.name] = row.values[c.id]; });
+  // resolver fórmulas en orden declarado (permite que una fórmula use otra ya calculada antes)
+  t.columns.forEach(c => {
+    if (c.type === 'formula') byName[c.name] = evalFormula(c.formula || '', byName);
+  });
+  return byName;
+}
+
+function renderTabs(){
+  const el = document.getElementById('tabTabs');
+  el.innerHTML = '';
+  Object.keys(state.tables).forEach(name => {
+    const btn = document.createElement('button');
+    btn.textContent = name;
+    btn.style.cssText = name === state.currentTable
+      ? 'border:0.5px solid var(--border-accent); background:var(--bg-accent); color:var(--text-accent);'
+      : '';
+    btn.onclick = () => { state.currentTable = name; renderAll(); };
+    el.appendChild(btn);
+  });
+}
+
+function renderTable(){
+  const area = document.getElementById('tableArea');
+  const t = state.tables[state.currentTable];
+  if (!t) { area.innerHTML = '<p style="color:var(--text-muted); font-size:14px;">Crea una tabla para empezar.</p>'; return; }
+
+  let html = '<div style="overflow-x:auto;"><table style="border-collapse:collapse; width:100%; font-size:14px;">';
+  html += '<thead><tr>';
+  t.columns.forEach(col => {
+    const isFormula = col.type === 'formula';
+    html += `<th style="text-align:left; padding:8px 10px; border-bottom:0.5px solid var(--border-strong); white-space:nowrap;">
+      <div style="display:flex; align-items:center; gap:6px;">
+        <i class="ti ${TYPE_ICONS[col.type] || 'ti-text-caption'}" style="font-size:15px; color:${isFormula ? 'var(--text-accent)' : 'var(--text-muted)'};" aria-hidden="true"></i>
+        <input data-col="${col.id}" class="colNameInput" value="${col.name}" style="border:none; background:transparent; font-weight:500; padding:2px 4px; width:100px; height:auto;" />
+        <button data-delcol="${col.id}" class="iconBtn" aria-label="Eliminar columna" style="border:none; padding:2px;"><i class="ti ti-x" style="font-size:14px; color:var(--text-muted);"></i></button>
+      </div>
+      ${isFormula ? `<input data-formulacol="${col.id}" value="${(col.formula||'').replace(/"/g,'&quot;')}" style="margin-top:4px; font-size:12px; font-family:var(--font-mono); width:160px; height:26px; color:var(--text-accent);" />` : ''}
+    </th>`;
+  });
+  html += `<th style="padding:8px 10px; border-bottom:0.5px solid var(--border-strong);"><button id="btnAddCol" style="white-space:nowrap;"><i class="ti ti-plus" style="font-size:14px; vertical-align:-2px;" aria-hidden="true"></i> columna</button></th>`;
+  html += '</tr></thead><tbody>';
+
+  t.rows.forEach(row => {
+    const computed = computeRow(t, row);
+    html += '<tr>';
+    t.columns.forEach(col => {
+      if (col.type === 'formula') {
+        const v = computed[col.name];
+        html += `<td style="padding:6px 10px; border-bottom:0.5px solid var(--border); color:var(--text-accent); font-family:var(--font-mono); font-size:13px;">${v === undefined ? '' : v}</td>`;
+        return;
+      }
+      const val = row.values[col.id] ?? '';
+      if (col.type === 'booleano') {
+        html += `<td style="padding:6px 10px; border-bottom:0.5px solid var(--border);">
+          <input type="checkbox" data-row="${row.id}" data-col="${col.id}" class="cellCheckbox" ${val === 'true' ? 'checked' : ''} />
+        </td>`;
+      } else {
+        const inputType = col.type === 'numero' ? 'number' : (col.type === 'fecha' ? 'date' : 'text');
+        html += `<td style="padding:6px 10px; border-bottom:0.5px solid var(--border);">
+          <input type="${inputType}" data-row="${row.id}" data-col="${col.id}" class="cellInput" value="${val}" style="border:none; background:transparent; padding:2px 4px; width:100%; height:auto;" />
+        </td>`;
+      }
+    });
+    html += `<td style="padding:6px 10px; border-bottom:0.5px solid var(--border);">
+      <button data-delrow="${row.id}" class="iconBtn" aria-label="Eliminar fila" style="border:none; padding:2px;"><i class="ti ti-trash" style="font-size:14px; color:var(--text-muted);"></i></button>
+    </td>`;
+    html += '</tr>';
+  });
+  html += '</tbody></table></div>';
+  html += `<div style="margin-top:10px;"><button id="btnAddRow"><i class="ti ti-plus" style="font-size:14px; vertical-align:-2px;" aria-hidden="true"></i> fila</button></div>`;
+
+  area.innerHTML = html;
+
+  area.querySelectorAll('.colNameInput').forEach(inp => {
+    inp.addEventListener('change', e => {
+      const col = t.columns.find(c => c.id === e.target.dataset.col);
+      if (col) col.name = e.target.value;
+      renderTable();
+    });
+  });
+  area.querySelectorAll('[data-formulacol]').forEach(inp => {
+    inp.addEventListener('change', e => {
+      const col = t.columns.find(c => c.id === e.target.dataset.formulacol);
+      if (col) col.formula = e.target.value;
+      renderTable();
+    });
+  });
+  area.querySelectorAll('[data-delcol]').forEach(btn => {
+    btn.addEventListener('click', e => {
+      const colId = e.currentTarget.dataset.delcol;
+      t.columns = t.columns.filter(c => c.id !== colId);
+      t.rows.forEach(r => delete r.values[colId]);
+      renderTable();
+    });
+  });
+  area.querySelectorAll('[data-delrow]').forEach(btn => {
+    btn.addEventListener('click', e => {
+      const rowId = e.currentTarget.dataset.delrow;
+      t.rows = t.rows.filter(r => r.id !== rowId);
+      renderTable();
+    });
+  });
+  area.querySelectorAll('.cellInput').forEach(inp => {
+    inp.addEventListener('change', e => {
+      const row = t.rows.find(r => r.id === e.target.dataset.row);
+      if (row) row.values[e.target.dataset.col] = e.target.value;
+      renderTable();
+    });
+  });
+  area.querySelectorAll('.cellCheckbox').forEach(inp => {
+    inp.addEventListener('change', e => {
+      const row = t.rows.find(r => r.id === e.target.dataset.row);
+      if (row) row.values[e.target.dataset.col] = e.target.checked ? 'true' : 'false';
+      renderTable();
+    });
+  });
+
+  document.getElementById('btnAddRow').addEventListener('click', () => {
+    const newRow = {id: uid('r'), values:{}};
+    t.columns.forEach(c => { if (c.type !== 'formula') newRow.values[c.id] = ''; });
+    t.rows.push(newRow);
+    renderTable();
+  });
+
+  document.getElementById('btnAddCol').addEventListener('click', () => {
+    showTypePicker();
+  });
+}
+
+function showTypePicker(){
+  const area = document.getElementById('tableArea');
+  const existing = document.getElementById('typePicker');
+  if (existing) { existing.remove(); return; }
+  const picker = document.createElement('div');
+  picker.id = 'typePicker';
+  picker.style.cssText = 'margin-top:8px; padding:0.75rem; background:var(--surface-1); border-radius:var(--radius); display:flex; gap:8px; flex-wrap:wrap; align-items:center;';
+  picker.innerHTML = '<span style="font-size:13px; color:var(--text-secondary); margin-right:4px;">tipo de columna:</span>' +
+    TYPES.map(ty => `<button data-newtype="${ty}"><i class="ti ${TYPE_ICONS[ty]}" style="font-size:14px; vertical-align:-2px; margin-right:4px;" aria-hidden="true"></i>${ty}</button>`).join('');
+  area.appendChild(picker);
+  picker.querySelectorAll('[data-newtype]').forEach(btn => {
+    btn.addEventListener('click', e => {
+      const t = state.tables[state.currentTable];
+      const ty = e.currentTarget.dataset.newtype;
+      const newCol = {id: uid('c'), name: 'Columna ' + (t.columns.length + 1), type: ty};
+      if (ty === 'formula') newCol.formula = '';
+      t.columns.push(newCol);
+      if (ty !== 'formula') t.rows.forEach(r => r.values[newCol.id] = '');
+      renderTable();
+    });
+  });
+}
+
+function renderAll(){
+  renderTabs();
+  renderTable();
+}
+
+document.getElementById('btnNewTable').addEventListener('click', () => {
+  const input = document.getElementById('newTableName');
+  const name = input.value.trim();
+  if (!name || state.tables[name]) return;
+  state.tables[name] = { columns: [{id: uid('c'), name:'Columna 1', type:'texto'}], rows: [] };
+  state.currentTable = name;
+  input.value = '';
+  renderAll();
+});
+
+renderAll();
+</script>

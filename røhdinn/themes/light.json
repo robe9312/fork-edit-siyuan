@@ -1,0 +1,32 @@
+{
+  "name": "Light",
+  "tokens": {
+    "bg-workspace": "#f5f5f5",
+    "bg-page": "#ffffff",
+    "fg-primary": "#1a1a1a",
+    "fg-muted": "#8e8e8e",
+    "accent": "#2563eb",
+    "accent-hover": "#1d4ed8",
+    "accent-text": "#ffffff",
+    "border": "#e0e0e0",
+    "border-light": "#ebebeb",
+    "hover": "#f0f0f0",
+    "selection-bg": "rgba(37, 99, 235, 0.2)",
+    "selection-fg": "#1a1a1a",
+    "scrollbar": "#c0c0c0",
+    "scrollbar-hover": "#a0a0a0",
+    "radius": "4",
+    "font-family": "'Inter', 'Segoe UI', system-ui, sans-serif",
+    "font-size": "16",
+    "font-mono": "'JetBrains Mono', 'Fira Code', monospace",
+    "line-height": "1.6",
+    "sidebar-width": "272",
+    "topbar-height": "40",
+    "page-max-width": "960",
+    "page-padding-v": "48",
+    "page-padding-h": "48",
+    "block-spacing": "8",
+    "transition-fast": "100",
+    "transition-normal": "150"
+  }
+}
